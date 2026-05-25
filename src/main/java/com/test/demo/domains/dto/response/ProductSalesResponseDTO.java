@@ -1,4 +1,4 @@
-package com.test.demo.dto.response;
+package com.test.demo.domains.dto.response;
 
 import java.time.LocalDateTime;
 
