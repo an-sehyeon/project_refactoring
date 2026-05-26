@@ -1,89 +1,79 @@
 package com.test.demo.domains.entity;
 
-import jakarta.persistence.*;
-import lombok.AccessLevel;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.FetchType;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.ManyToOne;
+import jakarta.persistence.PrePersist;
+import jakarta.persistence.Table;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import lombok.Setter;
+import lombok.ToString;
 
-import java.time.LocalDateTime;
-import java.util.ArrayList;
-import java.util.List;
-
-@Getter
-@NoArgsConstructor(access = AccessLevel.PROTECTED)
 @Entity
 @Table(name = "product")
-public class Product {
+@Getter 
+@Setter
+@NoArgsConstructor @AllArgsConstructor
+@Builder
+@ToString(callSuper = true, exclude = {"seller", "downCategory"})
+public class Product extends BaseEntity {
 
-    @Id
-    @GeneratedValue(strategy = GenerationType.IDENTITY)
-    @Column(name = "product_id")
-    private Long productId;
+ @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
+ private Long id;
 
-    @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "store_id", nullable = false)
-    private Store store;
+ // ✅ seller_id → seller 테이블과 정확히 매핑
+ @ManyToOne(fetch = FetchType.LAZY, optional = false)
+ @JoinColumn(name = "seller_id", nullable = false)
+ private Seller seller;
+ 
 
-    @Column(name = "type_category_id", nullable = false)
-    private Long typeCategoryId;
+ @ManyToOne(fetch = FetchType.LAZY)
+ @JoinColumn(name = "store_id", nullable = false)
+ private Store store;
 
-    @Column(name = "d_category_id", nullable = false)
-    private Long dCategoryId;
+ @ManyToOne(fetch = FetchType.LAZY, optional = false)
+ @JoinColumn(name = "down_category_id", nullable = false)
+ private DownCategory downCategory;
 
-    @Column(name = "product_name", nullable = false, length = 50)
-    private String productName;
+ @Column(nullable = false)
+ private String name;
 
-    @Column(name = "price", nullable = false)
-    private Long price;
+ @Column(nullable = false)
+ private Integer price;
 
-    @Column(name = "product_detail", length = 3000)
-    private String productDetail;
+ private String detail;
 
-    @Column(name = "stock", nullable = false)
-    private Long stock;
+ @Builder.Default
+ @Column(nullable = false)
+ private Integer stock = 0;
 
-    @Column(name = "sale_cnt", nullable = false)
-    private Long saleCnt;
+ @Builder.Default
+ @Column(name = "sale_count", nullable = false)
+ private Integer saleCount = 0;
 
-    @Column(name = "view_cnt", nullable = false)
-    private Long viewCnt;
+ @Builder.Default
+ @Column(name = "view_count", nullable = false)
+ private Integer viewCount = 0;
 
-    @Column(name = "flagship_check", nullable = false, columnDefinition = "TINYINT(1) DEFAULT 0")
-    private Integer flagshipCheck;
+ @Builder.Default
+ @Column(nullable = false, columnDefinition = "TINYINT")
+ private Boolean isFlagship = false;
 
-    @Column(name = "created_at", nullable = false)
-    private LocalDateTime createdAt;
-
-    @Column(name = "last_modified_date", nullable = false)
-    private LocalDateTime lastModifiedDate;
-
-    @Column(name = "delete_check", nullable = false, columnDefinition = "TINYINT(1) DEFAULT 0")
-    private Integer deleteCheck;
-
-    @OneToMany(mappedBy = "product")
-    private List<OrderDetail> orderDetails = new ArrayList<>();
-
-    public Product(
-            Store store,
-            Long typeCategoryId,
-            Long dCategoryId,
-            String productName,
-            Long price,
-            String productDetail,
-            Long stock
-    ) {
-        this.store = store;
-        this.typeCategoryId = typeCategoryId;
-        this.dCategoryId = dCategoryId;
-        this.productName = productName;
-        this.price = price;
-        this.productDetail = productDetail;
-        this.stock = stock;
-        this.saleCnt = 0L;
-        this.viewCnt = 0L;
-        this.flagshipCheck = 0;
-        this.createdAt = LocalDateTime.now();
-        this.lastModifiedDate = LocalDateTime.now();
-        this.deleteCheck = 0;
-    }
+ @PrePersist
+ private void applyDefaults() {
+     if (stock == null) stock = 0;
+     if (saleCount == null) saleCount = 0;
+     if (viewCount == null) viewCount = 0;
+     if (isFlagship == null) isFlagship = false;
+ }
 }
+
