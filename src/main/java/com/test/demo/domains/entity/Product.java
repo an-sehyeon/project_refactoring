@@ -67,6 +67,10 @@ public class Product extends BaseEntity {
  @Builder.Default
  @Column(nullable = false, columnDefinition = "TINYINT")
  private Boolean isFlagship = false;
+ 
+ @Builder.Default
+ @Column(name = "review_rating", nullable = false)
+ private Double reviewRating = 0.0;
 
  @PrePersist
  private void applyDefaults() {
@@ -74,6 +78,7 @@ public class Product extends BaseEntity {
      if (saleCount == null) saleCount = 0;
      if (viewCount == null) viewCount = 0;
      if (isFlagship == null) isFlagship = false;
+     if (reviewRating == null) reviewRating = 0.0;
  }
 }
 
