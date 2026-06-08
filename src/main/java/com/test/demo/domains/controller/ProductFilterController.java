@@ -1,6 +1,7 @@
 package com.test.demo.domains.controller;
 
 import java.util.List;
+import org.springframework.util.StopWatch;
 
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.ModelAttribute;
@@ -54,8 +55,17 @@ public class ProductFilterController {
             @ModelAttribute ProductFilterRequestDTO filterDTO
     ) {
         log.info("스토어 전체상품 조회 API 호출, storeUrl={}, filter={}", storeUrl, filterDTO);
+        
+        StopWatch stopWatch = new StopWatch();
+        
+        stopWatch.start();
 
         List<ProductResponseDTO> products = storeMainProductService.getFilteredProductsByStore(storeUrl, filterDTO);
+        
+        stopWatch.stop();
+        
+        log.info("상품 검색 API 호출 시간 : {}ms", stopWatch.getTotalTimeMillis());
+        log.info("검색 조건 : {}", filterDTO);
 
         if (products == null || products.isEmpty()) {
             return new ApiResponse<>(ResponseCode.STORE_ALL_PRODUCTS_NOT_FOUND, null);
