@@ -3,6 +3,7 @@ package com.test.demo.common.init;
 import java.math.BigDecimal;
 
 import org.springframework.boot.CommandLineRunner;
+import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -20,6 +21,7 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 
 @Component
+@Order(2)
 public class ProductFilterDummyDataInit implements CommandLineRunner {
 
     @PersistenceContext
@@ -29,7 +31,6 @@ public class ProductFilterDummyDataInit implements CommandLineRunner {
     private static final int TOTAL_PRODUCT_COUNT = 100_000;
 
     // 한 번에 DB에 반영할 상품 개수
-    // 상품 1개마다 Product, ProductImage, Review가 들어가므로 실제 insert는 더 많다.
     private static final int BATCH_SIZE = 1_000;
 
     // 상품 검색 테스트용 스토어 URL
@@ -39,14 +40,13 @@ public class ProductFilterDummyDataInit implements CommandLineRunner {
     @Transactional
     public void run(String... args) {
 
-        System.out.println("-------------------- 상품 검색 성능 테스트용 더미데이터 삽입 실행 --------------------------");
+        System.out.println("-------------------- 상품 검색 성능 테스트용 더미데이터 확인 시작 --------------------------");
 
         /*
-         * 이미 테스트용 스토어에 상품 데이터가 있으면 중복 삽입을 막는다.
+         * 테스트용 스토어에 이미 상품 데이터가 있는지 확인한다.
          *
-         * 주의할 점:
-         * Store 엔티티의 필드명은 url이 아니라 storeUrl이다.
-         * JPQL에서는 DB 컬럼명 store_url이 아니라 엔티티 필드명 storeUrl을 사용해야 한다.
+         * 기존 개선 전 코드로 이미 10만 건 더미데이터를 넣은 상태라면,
+         * 여기서 productCount가 0보다 크게 나온다.
          */
         Long productCount = em.createQuery(
                 "SELECT COUNT(p) FROM Product p WHERE p.store.storeUrl = :storeUrl",
@@ -55,11 +55,23 @@ public class ProductFilterDummyDataInit implements CommandLineRunner {
         .setParameter("storeUrl", TEST_STORE_URL)
         .getSingleResult();
 
+        /*
+         * 이미 상품 데이터가 있으면 더미데이터를 다시 넣지 않는다.
+         *
+         * 대신 새로 추가된 product.review_rating 컬럼만 채운다.
+         * 이렇게 하면 기존 10만 건 데이터를 그대로 재사용할 수 있다.
+         */
         if (productCount > 0) {
-            System.out.println("-------------------- 이미 테스트용 상품 데이터가 있어서 삽입 중단 --------------------------");
+            System.out.println("-------------------- 이미 테스트용 상품 데이터가 존재합니다 --------------------------");
             System.out.println("현재 테스트용 상품 개수: " + productCount);
+
+            backfillReviewRatingIfNeeded();
+
+            System.out.println("-------------------- 더미데이터 추가 삽입 없이 종료 --------------------------");
             return;
         }
+
+        System.out.println("-------------------- 테스트용 상품 데이터가 없어서 신규 더미데이터 삽입 시작 --------------------------");
 
         /*
          * 리뷰 작성자로 사용할 테스트 회원 생성
@@ -76,9 +88,6 @@ public class ProductFilterDummyDataInit implements CommandLineRunner {
 
         /*
          * 테스트용 판매자 생성
-         *
-         * Seller 생성자는 memberId를 받는 구조이다.
-         * Member를 먼저 persist 했기 때문에 member.getId()를 사용할 수 있다.
          */
         Seller seller = new Seller(
                 member.getId(),
@@ -91,10 +100,7 @@ public class ProductFilterDummyDataInit implements CommandLineRunner {
         em.persist(seller);
 
         /*
-         * 상품 검색 API에서 사용할 테스트 스토어 생성
-         *
-         * Store 엔티티의 PK 필드명은 storeId이고,
-         * URL 필드명은 storeUrl이다.
+         * 상품 검색 API에서 storeUrl로 조회할 테스트 스토어 생성
          */
         Store store = new Store(
                 seller,
@@ -149,22 +155,10 @@ public class ProductFilterDummyDataInit implements CommandLineRunner {
         em.persist(downCategory4);
 
         /*
-         * 여기서 한 번 flush를 해준다.
-         *
-         * 이유:
-         * member, seller, store, category의 PK 값을 확실하게 확보하기 위해서이다.
-         * 특히 Seller, Store는 IDENTITY 전략이므로 DB insert 이후 PK가 확정된다.
+         * 기본 데이터의 PK 값을 확보하기 위해 flush 한다.
          */
         em.flush();
 
-        /*
-         * 이후 em.clear()를 하면 위에서 만든 객체들이 영속성 컨텍스트에서 분리된다.
-         * 그래서 id 값만 따로 저장해두고, 반복문 안에서는 getReference로 다시 참조해서 사용한다.
-         *
-         * 중요:
-         * Seller 엔티티의 PK getter는 getId()가 아니라 getSellerId()이다.
-         * Store 엔티티의 PK getter는 getId()가 아니라 getStoreId()이다.
-         */
         Long memberId = member.getId();
         Long sellerId = seller.getSellerId();
         Long storeId = store.getStoreId();
@@ -175,17 +169,12 @@ public class ProductFilterDummyDataInit implements CommandLineRunner {
         Long downCategoryId4 = downCategory4.getId();
 
         /*
-         * 기본 데이터 생성이 끝났으므로 영속성 컨텍스트를 비운다.
-         * 이후 10만 건 상품 데이터를 넣을 때 메모리 부담을 줄이기 위함이다.
+         * 이후 10만 건 상품 데이터를 넣기 전에 영속성 컨텍스트를 비운다.
          */
         em.clear();
 
         long startTime = System.currentTimeMillis();
 
-        /*
-         * clear 이후 다시 사용할 참조 변수들
-         * batch 단위로 clear가 일어나기 때문에, clear 이후에는 다시 getReference로 가져와야 한다.
-         */
         Member memberRef = null;
         Seller sellerRef = null;
         Store storeRef = null;
@@ -198,15 +187,8 @@ public class ProductFilterDummyDataInit implements CommandLineRunner {
         for (int i = 1; i <= TOTAL_PRODUCT_COUNT; i++) {
 
             /*
-             * 첫 번째 반복이거나, 직전에 em.clear()가 실행된 다음 반복이면
-             * 연관관계에 사용할 엔티티 참조를 다시 가져온다.
-             *
-             * i == 1:
-             * 처음 시작할 때
-             *
-             * i % BATCH_SIZE == 1:
-             * 1000개 저장 후 clear가 실행된 다음 1001번째,
-             * 2001번째, 3001번째 데이터에서 다시 참조를 가져오기 위함이다.
+             * batch 단위로 clear가 실행되므로,
+             * clear 이후에는 연관관계에 사용할 참조 엔티티를 다시 가져온다.
              */
             if (i == 1 || i % BATCH_SIZE == 1) {
                 memberRef = em.getReference(Member.class, memberId);
@@ -222,17 +204,6 @@ public class ProductFilterDummyDataInit implements CommandLineRunner {
             DownCategory selectedDownCategory;
             String categoryKeyword;
 
-            /*
-             * 10만 개 상품을 4개 하위 카테고리에 나눠서 넣는다.
-             *
-             * 이렇게 해두면 나중에 카테고리 필터 검색 성능을 테스트할 수 있다.
-             *
-             * 예:
-             * - 뜨개질 카테고리 검색
-             * - 자수 카테고리 검색
-             * - 키링 카테고리 검색
-             * - 인테리어 카테고리 검색
-             */
             int categoryIndex = i % 4;
 
             if (categoryIndex == 1) {
@@ -250,15 +221,16 @@ public class ProductFilterDummyDataInit implements CommandLineRunner {
             }
 
             /*
+             * 상품 1개당 리뷰 1개를 생성할 것이므로,
+             * 이 rating 값이 곧 해당 상품의 평균 평점이 된다.
+             */
+            BigDecimal rating = BigDecimal.valueOf((i % 5) + 1);
+
+            /*
              * 상품 생성
              *
-             * 상품명에 카테고리 키워드를 넣어두면 keyword 검색 테스트에도 사용할 수 있다.
-             *
-             * 예:
-             * keyword=뜨개질
-             * keyword=자수
-             * keyword=키링
-             * keyword=인테리어
+             * 개선 후 코드에서는 reviewRating 컬럼이 추가되었기 때문에
+             * 신규로 더미데이터를 생성하는 경우에는 여기서 바로 값을 넣는다.
              */
             Product product = Product.builder()
                     .seller(sellerRef)
@@ -271,6 +243,7 @@ public class ProductFilterDummyDataInit implements CommandLineRunner {
                     .saleCount(i % 1_000)
                     .viewCount(i % 10_000)
                     .isFlagship(i <= 10)
+                    .reviewRating(rating.doubleValue())
                     .build();
 
             product.setIsDeleted(false);
@@ -279,10 +252,6 @@ public class ProductFilterDummyDataInit implements CommandLineRunner {
 
             /*
              * 상품 썸네일 이미지 생성
-             *
-             * 기존 상품 검색 쿼리에서 ProductImage를 조인하고,
-             * THUMBNAIL, imageSequence = 1 조건으로 썸네일을 가져오는 구조라면
-             * 이미지 데이터도 같이 있어야 검색 결과가 정상적으로 나온다.
              */
             ProductImage thumbnail = ProductImage.builder()
                     .product(product)
@@ -298,13 +267,13 @@ public class ProductFilterDummyDataInit implements CommandLineRunner {
             /*
              * 리뷰 생성
              *
-             * 상품 검색 쿼리에서 AVG(r.rating)으로 평균 평점을 계산한다면
-             * 리뷰 데이터도 함께 넣어야 실제 검색 쿼리와 비슷한 환경에서 테스트할 수 있다.
+             * 상품 1개당 리뷰 1개이므로,
+             * review.rating 값과 product.reviewRating 값이 같다.
              */
             Review review = Review.builder()
                     .member(memberRef)
                     .product(product)
-                    .rating(BigDecimal.valueOf((i % 5) + 1))
+                    .rating(rating)
                     .content("상품 검색 성능 테스트용 리뷰 " + i)
                     .build();
 
@@ -314,13 +283,6 @@ public class ProductFilterDummyDataInit implements CommandLineRunner {
 
             /*
              * 1000개 상품마다 DB에 반영하고 영속성 컨텍스트를 비운다.
-             *
-             * 실제로는 상품 1000개마다
-             * Product 1000건,
-             * ProductImage 1000건,
-             * Review 1000건이 들어간다.
-             *
-             * 즉, batch 1번마다 대략 3000건 insert가 발생한다.
              */
             if (i % BATCH_SIZE == 0) {
                 em.flush();
@@ -332,8 +294,6 @@ public class ProductFilterDummyDataInit implements CommandLineRunner {
 
         /*
          * 반복문 종료 후 남아있는 데이터가 있다면 DB에 반영한다.
-         * 현재는 100,000이 1,000으로 나누어떨어지지만,
-         * 나중에 TOTAL_PRODUCT_COUNT를 바꿀 수도 있으므로 남겨두는 게 안전하다.
          */
         em.flush();
         em.clear();
@@ -344,7 +304,92 @@ public class ProductFilterDummyDataInit implements CommandLineRunner {
         System.out.println("삽입 상품 개수: " + TOTAL_PRODUCT_COUNT);
         System.out.println("삽입 이미지 개수: " + TOTAL_PRODUCT_COUNT);
         System.out.println("삽입 리뷰 개수: " + TOTAL_PRODUCT_COUNT);
+        System.out.println("상품 review_rating 컬럼 값도 함께 세팅 완료");
         System.out.println("전체 예상 INSERT 수: " + (TOTAL_PRODUCT_COUNT * 3) + "건 이상");
+        System.out.println("걸린 시간: " + (endTime - startTime) + "ms");
+        System.out.println("걸린 시간: " + ((endTime - startTime) / 1000.0) + "초");
+    }
+
+    /*
+     * 기존 더미데이터가 이미 있는 경우,
+     * 새로 추가된 product.review_rating 컬럼만 채우는 메서드
+     *
+     * 사용 목적:
+     * - 개선 전 코드로 생성한 상품 10만 건, 리뷰 10만 건을 그대로 재사용한다.
+     * - DB를 삭제하고 다시 더미데이터를 넣는 시간을 줄인다.
+     * - review_rating 값이 비어 있거나 0인 상품만 대상으로 업데이트한다.
+     *
+     * 현재 더미데이터는 상품 1개당 리뷰 1개 구조이므로,
+     * AVG(rating)을 계산해도 결과는 해당 리뷰 1개의 rating 값과 같다.
+     */
+    private void backfillReviewRatingIfNeeded() {
+
+        System.out.println("-------------------- 기존 상품 데이터 review_rating 보정 확인 시작 --------------------------");
+
+        /*
+         * review_rating이 아직 채워지지 않은 상품 개수를 확인한다.
+         *
+         * 조건:
+         * - test-store-1 스토어 상품만 대상
+         * - 삭제되지 않은 상품만 대상
+         * - review_rating이 NULL 또는 0인 상품만 대상
+         *
+         * 주의:
+         * 현재 더미데이터의 리뷰 평점은 1~5점이므로,
+         * 정상적으로 보정된 상품의 review_rating은 0이 될 수 없다.
+         * 따라서 0인 상품은 아직 보정되지 않은 상품으로 봐도 된다.
+         */
+        Number targetCount = (Number) em.createNativeQuery(
+                "SELECT COUNT(1) " +
+                "FROM product p " +
+                "JOIN store st ON p.store_id = st.store_id " +
+                "WHERE st.store_url = :storeUrl " +
+                "AND p.is_deleted = 0 " +
+                "AND (p.review_rating IS NULL OR p.review_rating = 0)"
+        )
+        .setParameter("storeUrl", TEST_STORE_URL)
+        .getSingleResult();
+
+        if (targetCount.longValue() == 0) {
+            System.out.println("-------------------- review_rating 보정 대상 상품이 없습니다 --------------------------");
+            return;
+        }
+
+        System.out.println("review_rating 보정 대상 상품 개수: " + targetCount.longValue());
+
+        long startTime = System.currentTimeMillis();
+
+        /*
+         * 기존 리뷰 테이블의 rating 평균값을 product.review_rating에 넣는다.
+         *
+         * 현재 더미데이터는 상품 1개당 리뷰 1개이므로,
+         * AVG(r.rating)은 사실상 해당 리뷰의 rating 값과 같다.
+         *
+         * 그래도 AVG를 사용한 이유:
+         * - 기존 개선 전 쿼리의 의미와 동일하게 맞추기 위해서
+         * - 나중에 상품당 리뷰가 여러 개가 되더라도 같은 로직을 사용할 수 있게 하기 위해서
+         */
+        int updatedCount = em.createNativeQuery(
+                "UPDATE product p " +
+                "JOIN store st ON p.store_id = st.store_id " +
+                "LEFT JOIN ( " +
+                "    SELECT r.product_id, AVG(r.rating) AS avg_rating " +
+                "    FROM review r " +
+                "    WHERE r.is_deleted = 0 " +
+                "    GROUP BY r.product_id " +
+                ") review_avg ON p.id = review_avg.product_id " +
+                "SET p.review_rating = COALESCE(review_avg.avg_rating, 0) " +
+                "WHERE st.store_url = :storeUrl " +
+                "AND p.is_deleted = 0 " +
+                "AND (p.review_rating IS NULL OR p.review_rating = 0)"
+        )
+        .setParameter("storeUrl", TEST_STORE_URL)
+        .executeUpdate();
+
+        long endTime = System.currentTimeMillis();
+
+        System.out.println("-------------------- 기존 상품 데이터 review_rating 보정 완료 --------------------------");
+        System.out.println("review_rating 업데이트 상품 개수: " + updatedCount);
         System.out.println("걸린 시간: " + (endTime - startTime) + "ms");
         System.out.println("걸린 시간: " + ((endTime - startTime) / 1000.0) + "초");
     }
